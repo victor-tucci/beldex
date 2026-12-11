@@ -188,7 +188,7 @@ struct Wallet2CallbackImpl : public tools::i_wallet2_callback
     }
 
     EXPORT
-    void on_money_received(uint64_t height, const crypto::hash &txid, const cryptonote::transaction& tx, uint64_t amount, const cryptonote::subaddress_index& subaddr_index, uint64_t unlock_time, bool flash) override
+    void on_money_received(uint64_t height, const crypto::hash &txid, const cryptonote::transaction& tx, uint64_t amount, const cryptonote::subaddress_index& subaddr_index, uint64_t unlock_time, bool flash, const crypto::token_id&) override
     {
         std::string tx_hash = tools::type_to_hex(txid);
 

@@ -195,61 +195,28 @@ namespace
     return wallet.get_token_display_info(token_id);
   }
 
-  struct received_token_info
-  {
-    crypto::token_id token_id = crypto::null_tid;
-    uint8_t decimal_point = 0;
-    std::string ticker;
-  };
-
-  std::optional<received_token_info> find_received_token_info(
+  std::string format_amount_with_token_id(
       tools::wallet2& wallet,
-      const crypto::hash& txid,
-      const std::optional<cryptonote::subaddress_index>& subaddr_index,
       uint64_t amount,
-      const std::optional<uint64_t>& unlock_time)
-  {
-    for (size_t i = 0; i < wallet.get_num_transfer_details(); ++i)
-    {
-      const auto& td = wallet.get_transfer_details(i);
-      if (td.m_txid != txid) continue;
-      if (subaddr_index && td.m_subaddr_index != *subaddr_index) continue;
-      if (td.m_amount != amount) continue;
-      if (unlock_time && td.m_tx.get_unlock_time(td.m_internal_output_index) != *unlock_time) continue;
-      if (td.m_token_id == crypto::null_tid) continue;
-
-      received_token_info result{};
-      result.token_id = td.m_token_id;
-      if (const auto token_info = get_token_display_info(wallet, td.m_token_id))
-      {
-        result.decimal_point = token_info->decimal_point;
-        result.ticker = token_info->ticker;
-      }
-      return result;
-    }
-
-    return std::nullopt;
-  }
-
-  std::string format_received_amount(
-      tools::wallet2& wallet,
-      const crypto::hash& txid,
-      const std::optional<cryptonote::subaddress_index>& subaddr_index,
-      uint64_t amount,
-      const std::optional<uint64_t>& unlock_time,
+      const crypto::token_id& token_id,
       bool include_token_id = false)
   {
-    if (const auto token_info = find_received_token_info(wallet, txid, subaddr_index, amount, unlock_time))
+    if (token_id == crypto::null_tid)
+      return print_money(amount);
+
+    std::string result;
+    if (const auto token_info = get_token_display_info(wallet, token_id))
     {
-      std::string result = print_token_amount(amount, token_info->decimal_point);
+      result = print_token_amount(amount, token_info->decimal_point);
       if (!token_info->ticker.empty())
         result += " " + token_info->ticker;
-      if (include_token_id)
-        result += " [" + tools::type_to_hex(token_info->token_id) + "]";
-      return result;
     }
+    else
+      result = std::to_string(amount);
 
-    return print_money(amount);
+    if (include_token_id)
+      result += " [" + tools::type_to_hex(token_id) + "]";
+    return result;
   }
 
   std::string format_amount_with_token_id(
@@ -265,17 +232,26 @@ namespace
     if (!tools::hex_to_type(token_id_hex, token_id))
       return std::to_string(amount) + " [" + token_id_hex + "]";
 
-    if (const auto token_info = get_token_display_info(wallet, token_id))
-    {
-      std::string result = print_token_amount(amount, token_info->decimal_point);
-      if (!token_info->ticker.empty())
-        result += " " + token_info->ticker;
-      if (include_token_id)
-        result += " [" + token_id_hex + "]";
-      return result;
-    }
+    return format_amount_with_token_id(wallet, amount, token_id, include_token_id);
+  }
 
-    return std::to_string(amount) + (include_token_id ? " [" + token_id_hex + "]" : "");
+  std::string format_verified_received_amounts(
+      tools::wallet2& wallet,
+      uint64_t received,
+      const std::map<crypto::token_id, uint64_t>& token_received)
+  {
+    std::string amounts;
+    if (received > 0)
+      amounts = print_money(received);
+    for (const auto& [token_id, amount] : token_received)
+    {
+      if (amount == 0)
+        continue;
+      if (!amounts.empty())
+        amounts += ", ";
+      amounts += format_amount_with_token_id(wallet, amount, token_id, true);
+    }
+    return amounts;
   }
 
   // ─────────────────────────────────────────────────────────────────────────
@@ -5107,7 +5083,7 @@ void simple_wallet::on_new_block(uint64_t height, const cryptonote::block& block
     m_refresh_progress_reporter.update(height, false,m_wallet->nettype());
 }
 //----------------------------------------------------------------------------------------------------
-void simple_wallet::on_money_received(uint64_t height, const crypto::hash &txid, const cryptonote::transaction& tx, uint64_t amount, const cryptonote::subaddress_index& subaddr_index, uint64_t unlock_time, bool flash)
+void simple_wallet::on_money_received(uint64_t height, const crypto::hash &txid, const cryptonote::transaction& tx, uint64_t amount, const cryptonote::subaddress_index& subaddr_index, uint64_t unlock_time, bool flash, const crypto::token_id& token_id)
 {
   if (m_locked)
     return;
@@ -5119,7 +5095,7 @@ void simple_wallet::on_money_received(uint64_t height, const crypto::hash &txid,
     else
       m << tr("Height ") << height << ", ";
     m << tr("txid ") << txid << ", ";
-    m << format_received_amount(*m_wallet, txid, subaddr_index, amount, unlock_time, true) << ", ";
+    m << format_amount_with_token_id(*m_wallet, amount, token_id, true) << ", ";
     m << tr("idx ") << subaddr_index;
   }
 
@@ -5647,7 +5623,7 @@ bool simple_wallet::show_incoming_transfers(const std::vector<std::string>& args
       }
       const uint64_t output_unlock_time = td.m_tx.get_unlock_time(td.m_internal_output_index);
       message_writer(td.m_spent ? epee::console_color_magenta : epee::console_color_green, false) << boost::format("%21s%8s%12s%16u%8s%16u%68s%8u%s") %
-                                                                                                         format_received_amount(*m_wallet, td.m_txid, td.m_subaddr_index, td.amount(), output_unlock_time) %
+                                                                                                         format_amount_with_token_id(*m_wallet, td.amount(), td.m_token_id) %
                                                                                                          (td.m_spent ? tr("T") : tr("F")) %
                                                                                                          (m_wallet->frozen(td) ? tr("[frozen]") : m_wallet->is_transfer_unlocked(td) ? tr("unlocked")
                                                                                                                                                                                      : tr("locked")) %
@@ -5723,7 +5699,7 @@ bool simple_wallet::show_payments(const std::vector<std::string> &args)
           payment_id %
           pd.m_tx_hash %
           pd.m_block_height %
-          format_received_amount(*m_wallet, pd.m_tx_hash, pd.m_subaddr_index, pd.m_amount, pd.m_unlock_time) %
+          format_amount_with_token_id(*m_wallet, pd.m_amount, pd.m_token_id) %
           pd.m_unlock_time %
           pd.m_subaddr_index.minor;
       }
@@ -9880,9 +9856,10 @@ bool simple_wallet::check_tx_key(const std::vector<std::string> &args_)
     std::map<crypto::token_id, uint64_t> token_received;
     m_wallet->check_tx_key(txid, tx_key, additional_tx_keys, info.address, received, in_pool, confirmations, token_received);
 
-    if (received > 0)
+    const auto amounts = format_verified_received_amounts(*m_wallet, received, token_received);
+    if (!amounts.empty())
     {
-      success_msg_writer() << get_account_address_as_str(m_wallet->nettype(), info.is_subaddress, info.address) << " " << tr("received") << " " << format_received_amount(*m_wallet, txid, std::nullopt, received, std::nullopt, true) << " " << tr("in txid") << " " << txid;
+      success_msg_writer() << get_account_address_as_str(m_wallet->nettype(), info.is_subaddress, info.address) << " " << tr("received") << " " << amounts << " " << tr("in txid") << " " << txid;
       if (in_pool)
       {
         success_msg_writer() << tr("WARNING: this transaction is not yet included in the blockchain!");
@@ -9954,9 +9931,10 @@ bool simple_wallet::check_tx_proof(const std::vector<std::string> &args)
     if (m_wallet->check_tx_proof(txid, info.address, info.is_subaddress, args.size() == 4 ? args[3] : "", sig_str, received, in_pool, confirmations, token_received))
     {
       success_msg_writer(true) << tr("Good signature");
-      if (received > 0)
+      const auto amounts = format_verified_received_amounts(*m_wallet, received, token_received);
+      if (!amounts.empty())
       {
-        success_msg_writer() << get_account_address_as_str(m_wallet->nettype(), info.is_subaddress, info.address) << " " << tr("received") << " " << format_received_amount(*m_wallet, txid, std::nullopt, received, std::nullopt, true) << " " << tr("in txid") << " " << txid;
+        success_msg_writer() << get_account_address_as_str(m_wallet->nettype(), info.is_subaddress, info.address) << " " << tr("received") << " " << amounts << " " << tr("in txid") << " " << txid;
         if (in_pool)
         {
           success_msg_writer() << tr("WARNING: this transaction is not yet included in the blockchain!");
@@ -12030,7 +12008,7 @@ bool simple_wallet::show_transfer(const std::vector<std::string> &args)
       else
         success_msg_writer() << "Height: " << pd.m_block_height;
       success_msg_writer() << "Timestamp: " << tools::get_human_readable_timestamp(pd.m_timestamp);
-      success_msg_writer() << "Amount: " << format_received_amount(*m_wallet, pd.m_tx_hash, pd.m_subaddr_index, pd.m_amount, pd.m_unlock_time, true);
+      success_msg_writer() << "Amount: " << format_amount_with_token_id(*m_wallet, pd.m_amount, pd.m_token_id, true);
       success_msg_writer() << "Payment ID: " << payment_id;
       if (pd.m_unlock_time < MAX_BLOCK_NUMBER)
       {
@@ -12143,7 +12121,7 @@ bool simple_wallet::show_transfer(const std::vector<std::string> &args)
         success_msg_writer() << "Unconfirmed incoming transaction found in the txpool";
         success_msg_writer() << "txid: " << txid;
         success_msg_writer() << "Timestamp: " << tools::get_human_readable_timestamp(pd.m_timestamp);
-        success_msg_writer() << "Amount: " << format_received_amount(*m_wallet, pd.m_tx_hash, pd.m_subaddr_index, pd.m_amount, pd.m_unlock_time, true);
+        success_msg_writer() << "Amount: " << format_amount_with_token_id(*m_wallet, pd.m_amount, pd.m_token_id, true);
         success_msg_writer() << "Payment ID: " << payment_id;
         success_msg_writer() << "Address index: " << pd.m_subaddr_index.minor;
         success_msg_writer() << "Note: " << m_wallet->get_tx_note(txid);
