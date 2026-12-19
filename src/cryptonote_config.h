@@ -207,6 +207,7 @@ enum class hf : uint8_t
     hf19_enhance_bns, // provided EVM address in BNS
     hf20_bulletproof_plus,
     hf21_bulletproof_plus,
+    hf22,
 
     _next,
     none = 0
@@ -238,6 +239,7 @@ namespace feature {
   constexpr auto CLSAG                        = hf::hf15_flash;
   constexpr auto PROOF_BTENC                  = hf::hf18_bns;
   constexpr auto BULLETPROOF_PLUS             = hf::hf20_bulletproof_plus;
+  constexpr auto STAKE_KEY_IMAGE_SUBGROUP     = hf::hf22; // Stake key images must be prime-order points; master nodes holding any other value are removed
 }
 
 enum network_type : uint8_t

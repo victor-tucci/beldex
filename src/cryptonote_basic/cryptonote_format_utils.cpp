@@ -1179,6 +1179,7 @@ namespace cryptonote
     if (tvc.m_invalid_type)              os << "TX has invalid type, ";
     if (tvc.m_key_image_locked_by_mnode) os << "Key image is locked by master node, ";
     if (tvc.m_key_image_blacklisted)     os << "Key image is blacklisted on the master node network, ";
+    if (tvc.m_invalid_stake_key_image)   os << "Stake key image is not a valid key image, ";
 
     if (tx)
       os << "TX Version: " << tx->version << ", Type: " << tx->type;
@@ -1207,6 +1208,7 @@ namespace cryptonote
     if (tvc.m_invalid_type) reasons.insert("invalid_type");
     if (tvc.m_key_image_locked_by_mnode) reasons.insert("mnode_locked");
     if (tvc.m_key_image_blacklisted) reasons.insert("blacklisted");
+    if (tvc.m_invalid_stake_key_image) reasons.insert("invalid_stake_key_image");
     if (!tvc.m_should_be_relayed) reasons.insert("not_relayed");
 
     return reasons;

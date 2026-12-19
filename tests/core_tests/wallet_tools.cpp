@@ -219,19 +219,22 @@ void wallet_tools::gen_block_data(block_tracker &bt, const cryptonote::block *bl
   parsed_block.block = *bl;
   parsed_block.txes.reserve(bl->tx_hashes.size());
 
-  auto & o_indices = parsed_block.o_indices.indices;
-  o_indices.reserve(bl->tx_hashes.size() + 1);
+  // wallet2 reads parsed_block.o_indices as {"indices": [{"indices": [...]}, ...]}, one entry per tx
+  // with the miner tx first.
+  auto o_indices = nlohmann::json::array();
 
   size_t cur = 0;
   for (const transaction *tx : vtx){
     cur += 1;
-    o_indices.emplace_back();
+    std::vector<uint64_t> tx_indices;
     bt.process(bl, tx, cur - 1);
-    bt.global_indices(tx, o_indices.back().indices);
+    bt.global_indices(tx, tx_indices);
+    o_indices.push_back({{"indices", tx_indices}});
 
     if (cur > 1)  // miner not included
       parsed_block.txes.push_back(*tx);
   }
+  parsed_block.o_indices = nlohmann::json{{"indices", std::move(o_indices)}};
 }
 
 void wallet_tools::compute_subaddresses(std::unordered_map<crypto::public_key, cryptonote::subaddress_index> &subaddresses, cryptonote::account_base & creds, size_t account, size_t minors)

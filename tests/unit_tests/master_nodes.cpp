@@ -35,6 +35,13 @@
 #include "cryptonote_basic/cryptonote_basic.h"
 #include "cryptonote_basic/verification_context.h"
 #include "cryptonote_config.h"
+#include "cryptonote_basic/account.h"
+#include "cryptonote_basic/hardfork.h"
+#include "common/hex.h"
+#include "crypto/crypto.h"
+#include "ringct/rctOps.h"
+
+#include <cstring>
 
 TEST(master_nodes, staking_requirement)
 {
@@ -503,4 +510,219 @@ TEST(master_nodes, master_node_get_locked_key_image_unlock_height)
     uint64_t unlock_height   = master_nodes::get_locked_key_image_unlock_height(cryptonote::MAINNET,curr_height, cryptonote::hf::hf17_POS);
     ASSERT_EQ(unlock_height, expected);
   }
+}
+
+// ---------------------------------------------------------------------------------------------------
+// Stake key image rule
+// ---------------------------------------------------------------------------------------------------
+namespace {
+
+crypto::key_image hex_key_image(std::string_view hex)
+{
+  crypto::key_image ki;
+  EXPECT_TRUE(tools::hex_to_type(hex, ki));
+  return ki;
+}
+
+// Points of small order on ed25519 (identity, order 2, 4, 4, 8, 8, 8, 8).
+const std::vector<std::string_view> small_order_points = {
+  "0100000000000000000000000000000000000000000000000000000000000000",
+  "ecffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f",
+  "0000000000000000000000000000000000000000000000000000000000000000",
+  "0000000000000000000000000000000000000000000000000000000000000080",
+  "c7176a703d4dd84fba3c0b760d10670f2a2053fa2c39ccc64ec7fd7792ac037a",
+  "c7176a703d4dd84fba3c0b760d10670f2a2053fa2c39ccc64ec7fd7792ac03fa",
+  "26e8958fc2b227b045c3f489f2ef98f0d5dfac05d3c63339b13802886d53fc05",
+  "26e8958fc2b227b045c3f489f2ef98f0d5dfac05d3c63339b13802886d53fc85",
+};
+
+struct stake_output
+{
+  crypto::public_key pub;    // P, the one-time key of the stake output
+  crypto::secret_key sec;    // x, with P = xG
+  crypto::key_image  image;  // I = x * Hp(P), what a spend of P shows
+};
+
+stake_output make_stake_output()
+{
+  stake_output out;
+  crypto::generate_keys(out.pub, out.sec);
+  crypto::generate_key_image(out.pub, out.sec, out.image);
+  return out;
+}
+
+} // namespace
+
+TEST(master_nodes, stake_key_image_rule_accepts_real_key_images)
+{
+  for (int i = 0; i < 16; ++i)
+  {
+    const stake_output out = make_stake_output();
+    EXPECT_TRUE(master_nodes::is_valid_stake_key_image(out.image));
+
+    crypto::signature sig;
+    crypto::generate_key_image_signature(out.image, out.pub, out.sec, sig);
+    EXPECT_TRUE(crypto::check_key_image_signature(out.image, out.pub, sig));
+  }
+}
+
+TEST(master_nodes, stake_key_image_rule_rejects_small_order_parts)
+{
+  const stake_output out = make_stake_output();
+  for (auto hex : small_order_points)
+  {
+    const crypto::key_image T = hex_key_image(hex);
+    EXPECT_FALSE(master_nodes::is_valid_stake_key_image(T)) << hex;
+
+    if (rct::ki2rct(T) == rct::identity())
+      continue;
+    rct::key shifted;
+    rct::addKeys(shifted, rct::ki2rct(out.image), rct::ki2rct(T));
+    EXPECT_FALSE(master_nodes::is_valid_stake_key_image(rct::rct2ki(shifted))) << "real key image + " << hex;
+  }
+
+  // Bytes that are not a curve point (y = 2 has no x on ed25519).
+  EXPECT_FALSE(master_nodes::is_valid_stake_key_image(hex_key_image("0200000000000000000000000000000000000000000000000000000000000000")));
+}
+
+// The tx pool refuses a transaction whose stake key image proofs carry an invalid key image. Only the
+// key images matter for this check, so the proofs here are unsigned.
+TEST(master_nodes, tx_pool_check_finds_invalid_stake_key_images)
+{
+  const rct::key valid = rct::scalarmultKey(rct::pkGen(), rct::skGen());
+  rct::key order2;
+  order2.bytes[0] = 0xec;
+  for (size_t i = 1; i < 31; i++) order2.bytes[i] = 0xff;
+  order2.bytes[31] = 0x7f;
+  const rct::key shifted = rct::addKeys(valid, order2);
+
+  auto tx_with = [](std::vector<rct::key> key_images) {
+    cryptonote::transaction tx;
+    cryptonote::tx_extra_tx_key_image_proofs proofs;
+    for (const auto &ki : key_images)
+      proofs.proofs.push_back({rct::rct2ki(ki), crypto::signature{}});
+    cryptonote::add_tx_key_image_proofs_to_tx_extra(tx.extra, proofs);
+    return tx;
+  };
+
+  EXPECT_FALSE(master_nodes::tx_has_invalid_stake_key_image(cryptonote::transaction{}));  // not a stake
+  EXPECT_FALSE(master_nodes::tx_has_invalid_stake_key_image(tx_with({valid})));
+  EXPECT_TRUE(master_nodes::tx_has_invalid_stake_key_image(tx_with({shifted})));
+  EXPECT_TRUE(master_nodes::tx_has_invalid_stake_key_image(tx_with({valid, shifted})));
+  EXPECT_TRUE(master_nodes::tx_has_invalid_stake_key_image(tx_with({rct::identity()})));
+}
+
+TEST(master_nodes, stake_key_image_rule_activation)
+{
+  using cryptonote::hf;
+  constexpr auto MAINNET = cryptonote::network_type::MAINNET;
+
+  // The rule is tied to HF22 (a block version change), not to a master node revision.
+  EXPECT_EQ(master_nodes::STAKE_KEY_IMAGE_RULE_REVISION, std::make_pair(hf::hf22, uint8_t{0}));
+
+  // Mainnet: the rule starts exactly where HF22 starts (not scheduled yet: then never).
+  const auto hf22_start = cryptonote::get_hard_fork_heights(MAINNET, hf::hf22).first;
+  EXPECT_EQ(master_nodes::stake_key_image_rule_start_height(MAINNET), hf22_start);
+  EXPECT_FALSE(master_nodes::stake_key_image_rule_active(MAINNET, 5'518'799));  // HF21 start
+  if (hf22_start)
+  {
+    EXPECT_GT(*hf22_start, 5'518'799u);
+    EXPECT_FALSE(master_nodes::stake_key_image_rule_active(MAINNET, *hf22_start - 1));
+    EXPECT_TRUE(master_nodes::stake_key_image_rule_active(MAINNET, *hf22_start));
+    EXPECT_TRUE(master_nodes::stake_key_image_rule_active(MAINNET, *hf22_start + 1'000'000));
+  }
+  else
+  {
+    EXPECT_FALSE(master_nodes::stake_key_image_rule_active(MAINNET, 100'000'000));
+  }
+
+  // No master node revision of HF21 on mainnet: HF21 runs at revision 0 until HF22.
+  EXPECT_EQ(cryptonote::get_network_version_revision(MAINNET, 6'100'000).second, uint8_t{0});
+  EXPECT_EQ(cryptonote::get_hard_fork_heights(MAINNET, hf::hf21_bulletproof_plus).first, std::optional<uint64_t>{5'518'799});
+
+  // HF22 requires beldexd 7.0.5 in uptime proofs; HF21 still accepts 7.0.0.
+  std::array<uint16_t, 3> hf22_min{}, hf21_min{};
+  for (const auto &min : master_nodes::MIN_UPTIME_PROOF_VERSIONS)
+  {
+    if (hf22_min == std::array<uint16_t, 3>{} && std::make_pair(hf::hf22, uint8_t{0}) >= min.hardfork_revision)
+      hf22_min = min.beldexd;
+    if (hf21_min == std::array<uint16_t, 3>{} && std::make_pair(hf::hf21_bulletproof_plus, uint8_t{0}) >= min.hardfork_revision)
+      hf21_min = min.beldexd;
+  }
+  EXPECT_EQ(hf22_min, (std::array<uint16_t, 3>{7, 0, 5}));
+  EXPECT_EQ(hf21_min, (std::array<uint16_t, 3>{7, 0, 0}));
+
+  // Testnet and devnet have no HF22: the rule never applies there.
+  for (auto net : {cryptonote::network_type::TESTNET, cryptonote::network_type::DEVNET})
+  {
+    EXPECT_FALSE(master_nodes::stake_key_image_rule_start_height(net).has_value());
+    EXPECT_FALSE(master_nodes::stake_key_image_rule_active(net, 100'000'000));
+  }
+}
+
+// ---------------------------------------------------------------------------------------------------
+// A 0 reward share must not move the outputs the checker looks at
+// ---------------------------------------------------------------------------------------------------
+namespace {
+
+crypto::public_key expected_mn_output_key(const cryptonote::account_public_address &addr, uint64_t height, size_t index)
+{
+  // Same derivation as verify_coinbase_tx_output in master_node_list.cpp.
+  const cryptonote::keypair gov_key = cryptonote::get_deterministic_keypair_from_height(height);
+  crypto::key_derivation derivation;
+  EXPECT_TRUE(crypto::generate_key_derivation(addr.m_view_public_key, gov_key.sec, derivation));
+  crypto::public_key out;
+  EXPECT_TRUE(crypto::derive_public_key(derivation, index, addr.m_spend_public_key, out));
+  return out;
+}
+
+cryptonote::transaction build_pos_coinbase(const std::vector<master_nodes::payout_entry> &entries, uint64_t height)
+{
+  master_nodes::payout leader;
+  crypto::secret_key unused;
+  crypto::generate_keys(leader.key, unused);
+  leader.payouts = entries;
+  auto ctx = cryptonote::beldex_miner_tx_context::POS_block(cryptonote::network_type::MAINNET, leader, leader);
+  cryptonote::transaction tx;
+  EXPECT_TRUE(cryptonote::construct_miner_tx(height, 0, 1, 0, 0, tx, ctx, {}, cryptonote::hf::hf21_bulletproof_plus));
+  return tx;
+}
+
+} // namespace
+
+TEST(master_nodes, coinbase_puts_zero_shares_after_checked_outputs)
+{
+  constexpr uint64_t height = 6'100'001; // not a governance payout height
+  cryptonote::account_base op, c1, c2;
+  op.generate(); c1.generate(); c2.generate();
+  const uint64_t SP = cryptonote::old::STAKING_PORTIONS;
+
+  // Leader payout shares 6249999999, 0, 1: c1's share rounds down to 0.
+  const uint64_t p1 = 1'000'000'000, p2 = 4'000'000'000;
+  std::vector<master_nodes::payout_entry> entries = {
+      {op.get_keys().m_account_address, SP - p1 - p2},
+      {c1.get_keys().m_account_address, p1},
+      {c2.get_keys().m_account_address, p2}};
+  auto shares = cryptonote::distribute_reward_by_portions(entries, beldex::MN_REWARD_HF17_POS, true);
+  ASSERT_EQ(shares, (std::vector<uint64_t>{beldex::MN_REWARD_HF17_POS - 1, 0, 1}));
+
+  const cryptonote::transaction tx = build_pos_coinbase(entries, height);
+  ASSERT_EQ(tx.vout.size(), 3u);
+  // Non-zero shares first, in payout order, at the indexes the checker uses; the 0 share last.
+  EXPECT_EQ(tx.vout[0].amount, beldex::MN_REWARD_HF17_POS - 1);
+  EXPECT_EQ(tx.vout[1].amount, 1u);
+  EXPECT_EQ(tx.vout[2].amount, 0u);
+  EXPECT_EQ(var::get<cryptonote::txout_to_key>(tx.vout[0].target).key, expected_mn_output_key(op.get_keys().m_account_address, height, 0));
+  EXPECT_EQ(var::get<cryptonote::txout_to_key>(tx.vout[1].target).key, expected_mn_output_key(c2.get_keys().m_account_address, height, 1));
+  EXPECT_EQ(var::get<cryptonote::txout_to_key>(tx.vout[2].target).key, expected_mn_output_key(c1.get_keys().m_account_address, height, 2));
+
+  // With no 0 share the coinbase keeps the payout order, as before the fix.
+  std::vector<master_nodes::payout_entry> normal = {
+      {op.get_keys().m_account_address, SP - 2 * p2},
+      {c1.get_keys().m_account_address, p2},
+      {c2.get_keys().m_account_address, p2}};
+  const cryptonote::transaction tx2 = build_pos_coinbase(normal, height);
+  ASSERT_EQ(tx2.vout.size(), 3u);
+  EXPECT_EQ(var::get<cryptonote::txout_to_key>(tx2.vout[1].target).key, expected_mn_output_key(c1.get_keys().m_account_address, height, 1));
+  EXPECT_EQ(var::get<cryptonote::txout_to_key>(tx2.vout[2].target).key, expected_mn_output_key(c2.get_keys().m_account_address, height, 2));
 }

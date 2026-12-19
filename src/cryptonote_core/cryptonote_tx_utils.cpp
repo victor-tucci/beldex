@@ -28,6 +28,7 @@
 // 
 // Parts of this file are originally copyright (c) 2012-2013 The Cryptonote developers
 
+#include <algorithm>
 #include <unordered_set>
 #include <random>
 #include "epee/string_tools.h"
@@ -414,12 +415,24 @@ namespace cryptonote
     CHECK_AND_ASSERT_MES(rewards_length <= rewards.size(), false, "More rewards specified than supported, number of rewards: " << rewards_length << ", capacity: " << rewards.size());
     CHECK_AND_ASSERT_MES(rewards_length > 0,               false, "Zero rewards are to be payed out, there should be atleast 1");
 
+    // Write the outputs with a non-zero amount first, in payout order, and outputs for 0 shares after
+    // them, the order master_node_list::validate_miner_tx expects; the governance output stays last,
+    // where Blockchain::validate_miner_transaction checks it. When no share is 0 the coinbase is the
+    // same as before.
+    {
+      size_t checked_end = rewards_length;
+      if (rewards[checked_end - 1].type == reward_type::governance)
+        --checked_end;
+      std::stable_partition(rewards.begin(), rewards.begin() + checked_end,
+                            [](const reward_payout &r) { return r.amount > 0; });
+    }
+
     // NOTE: Make TX Outputs
     uint64_t summary_amounts = 0;
     for (size_t reward_index = 0; reward_index < rewards_length; reward_index++)
     {
       auto const &[type, address, amount] = rewards[reward_index];
-      assert(amount > 0);
+      assert(amount > 0 || type == reward_type::mnode); // a master node contributor's share can be 0
 
       crypto::public_key out_eph_public_key{};
 

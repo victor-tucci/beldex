@@ -1263,6 +1263,7 @@ class beldex_tx_builder {
   uint64_t m_fee;
   uint64_t m_unlock_time;
   uint64_t m_junk_size = 0;
+  size_t m_split = 1;
   std::vector<uint8_t> m_extra;
   cryptonote::beldex_construct_tx_params m_tx_params;
 
@@ -1314,6 +1315,12 @@ public:
     return std::move(*this);
   }
 
+  // Send `count` separate outputs of `amount` each to the destination.
+  beldex_tx_builder&& with_split(size_t count) {
+    m_split = count;
+    return std::move(*this);
+  }
+
   ~beldex_tx_builder() {
     if (!m_finished) {
       std::cerr << "Tx building not finished\n";
@@ -1336,6 +1343,12 @@ public:
     {
       fill_tx_sources_and_multi_destinations(
           m_events, m_head, m_from, m_to, nullptr /*amounts*/, 0 /*num_amounts*/, m_fee, nmix, sources, destinations, true /*add change*/, &change_amount);
+    }
+    else if (m_split > 1)
+    {
+      std::vector<uint64_t> amounts(m_split, m_amount);
+      fill_tx_sources_and_multi_destinations(
+          m_events, m_head, m_from, m_to, amounts.data(), static_cast<int>(amounts.size()), m_fee, nmix, sources, destinations, false /*add change*/, &change_amount);
     }
     else
     {
@@ -1436,6 +1449,8 @@ struct beldex_chain_generator
   std::vector<test_event_entry>&                                     events_;
   const std::vector<cryptonote::hard_fork>                          hard_forks_;
   cryptonote::account_base                                           first_miner_;
+  bool                                                               premine_split_ = false;
+  static constexpr size_t                                            PREMINE_SPLIT_OUTPUTS = 30;
 
   beldex_chain_generator(std::vector<test_event_entry> &events, const std::vector<cryptonote::hard_fork> &hard_forks);
 
@@ -1459,6 +1474,9 @@ struct beldex_chain_generator
   void                                                 add_master_node_checkpoint(uint64_t block_height, size_t num_votes);
   void                                                 add_mined_money_unlock_blocks(); // NOTE: Unlock all Loki generated from mining prior to this call i.e. cryptonote::MINED_MONEY_UNLOCK_WINDOW
   void                                                 add_transfer_unlock_blocks(cryptonote::hf hf_version); // Unlock funds from (standard) transfers prior to this call, i.e. DEFAULT_TX_SPENDABLE_AGE
+  // Give `src` `count` separate unlocked outputs of `amount` each (sent to itself), so that several
+  // transactions from `src` can be built for the same block. Adds blocks.
+  void                                                 add_split_outputs(const cryptonote::account_base &src, size_t count, uint64_t amount);
 
   // NOTE: Add an event that is just a user specified message to signify progress in the test
   void                                                 add_event_msg(std::string const &msg) { events_.push_back(msg); }

@@ -261,6 +261,17 @@ namespace cryptonote
       return false;
     }
 
+    // Do not take a stake whose key image proof carries an invalid key image into the pool or relay
+    // it. This is pool policy, not consensus: blocks containing such a stake stay valid, and the peer
+    // that sent it is not dropped.
+    if (!opts.kept_by_block && master_nodes::tx_has_invalid_stake_key_image(tx))
+    {
+      LOG_PRINT_L1("Stake TX " << id << " carries an invalid stake key image, not adding it to the pool");
+      tvc.m_invalid_stake_key_image = true;
+      tvc.m_should_be_relayed = false;
+      return false;
+    }
+
     if(tx.type == txtype::key_image_unlock)
     {
       if(!opts.kept_by_block && hf_version  >= hf::hf18_bns)
@@ -1903,6 +1914,12 @@ end:
       if (have_key_images(k_images, tx))
       {
         LOG_PRINT_L2("  key images already seen");
+        continue;
+      }
+      // Can be in the pool from before this check existed, or returned by a popped block.
+      if (master_nodes::tx_has_invalid_stake_key_image(tx))
+      {
+        LOG_PRINT_L2("  invalid stake key image, not including it");
         continue;
       }
       if (tx.type == txtype::beldex_name_system) {

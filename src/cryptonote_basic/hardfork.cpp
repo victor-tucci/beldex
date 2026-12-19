@@ -47,6 +47,8 @@ static constexpr std::array mainnet_hard_forks =
   hard_fork{hf::hf19_enhance_bns,       0,  3546545, 1725514200 }, // Thursday, September 5, 2024 5:30:00 AM (UTC)
   hard_fork{hf::hf20_bulletproof_plus,  0,  4939540, 1765105200 }, // Sunday, December 7, 2025 4:30:00 AM (UTC)
   hard_fork{hf::hf21_bulletproof_plus,  0,  5518799, 1782501791 }, // Sunday, December 7, 2025 4:30:00 AM (UTC)
+  // TODO: add hf::hf22 (stake key image rule, master nodes must run 7.0.5) once its height is
+  // decided, after nearly all master nodes run 7.0.5. Until then neither applies on mainnet.
 };
 
 static constexpr std::array testnet_hard_forks =

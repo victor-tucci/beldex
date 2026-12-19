@@ -94,7 +94,7 @@ bool beldex_checkpointing_alt_chain_handle_alt_blocks_at_tip::generate(std::vect
 
     uint64_t top_height;
     crypto::hash top_hash;
-    c.get_blockchain_top(top_height, top_hash);
+    std::tie(top_height, top_hash) = c.get_blockchain_top();
     CHECK_EQ(top_height, curr_height);
     CHECK_EQ(top_hash, curr_hash);
     CHECK_TEST_CONDITION(c.get_blockchain_storage().get_alternative_blocks_count() > 0);
@@ -118,7 +118,7 @@ bool beldex_checkpointing_alt_chain_handle_alt_blocks_at_tip::generate(std::vect
     CHECK_EQ(c.get_blockchain_storage().get_alternative_blocks_count(), 0);
     uint64_t top_height;
     crypto::hash top_hash;
-    c.get_blockchain_top(top_height, top_hash);
+    std::tie(top_height, top_hash) = c.get_blockchain_top();
     CHECK_EQ(expected_top_hash, top_hash);
     return true;
   });
@@ -154,7 +154,7 @@ bool beldex_checkpointing_alt_chain_more_master_node_checkpoints_less_pow_overta
     DEFINE_TESTS_ERROR_CONTEXT("check_switched_to_alt_chain");
     uint64_t top_height;
     crypto::hash top_hash;
-    c.get_blockchain_top(top_height, top_hash);
+    std::tie(top_height, top_hash) = c.get_blockchain_top();
     CHECK_EQ(top_height, fork_top_height);
     CHECK_EQ(top_hash, fork_top_hash);
     return true;
@@ -223,7 +223,7 @@ bool beldex_checkpointing_alt_chain_receive_checkpoint_votes_should_reorg_back::
     DEFINE_TESTS_ERROR_CONTEXT("check_switched_to_alt_chain");
     uint64_t top_height;
     crypto::hash top_hash;
-    c.get_blockchain_top(top_height, top_hash);
+    std::tie(top_height, top_hash) = c.get_blockchain_top();
     CHECK_EQ(fork_top_hash, top_hash);
     return true;
   });
@@ -295,7 +295,7 @@ bool beldex_checkpointing_alt_chain_with_increasing_master_node_checkpoints::gen
     DEFINE_TESTS_ERROR_CONTEXT("check_still_on_main_chain");
     uint64_t top_height;
     crypto::hash top_hash;
-    c.get_blockchain_top(top_height, top_hash);
+    std::tie(top_height, top_hash) = c.get_blockchain_top();
     CHECK_EQ(top_hash, gen_top_hash);
     return true;
   });
@@ -316,7 +316,7 @@ bool beldex_checkpointing_alt_chain_with_increasing_master_node_checkpoints::gen
     DEFINE_TESTS_ERROR_CONTEXT("check_switched_to_alt_chain");
     uint64_t top_height;
     crypto::hash top_hash;
-    c.get_blockchain_top(top_height, top_hash);
+    std::tie(top_height, top_hash) = c.get_blockchain_top();
     CHECK_EQ(fork_top_hash, top_hash);
     return true;
   });
@@ -462,7 +462,7 @@ bool beldex_core_block_reward_unpenalized_pre_POS::generate(std::vector<test_eve
     DEFINE_TESTS_ERROR_CONTEXT("check_block_rewards");
     uint64_t top_height;
     crypto::hash top_hash;
-    c.get_blockchain_top(top_height, top_hash);
+    std::tie(top_height, top_hash) = c.get_blockchain_top();
 
     bool orphan;
     cryptonote::block top_block;
@@ -517,7 +517,7 @@ bool beldex_core_block_reward_unpenalized_post_POS::generate(std::vector<test_ev
     DEFINE_TESTS_ERROR_CONTEXT("check_block_rewards");
     uint64_t top_height;
     crypto::hash top_hash;
-    c.get_blockchain_top(top_height, top_hash);
+    std::tie(top_height, top_hash) = c.get_blockchain_top();
 
     bool orphan;
     cryptonote::block top_block;
@@ -604,7 +604,7 @@ bool beldex_core_fee_burning::generate(std::vector<test_event_entry>& events)
     DEFINE_TESTS_ERROR_CONTEXT("check_fee_burned");
     uint64_t top_height;
     crypto::hash top_hash;
-    c.get_blockchain_top(top_height, top_hash);
+    std::tie(top_height, top_hash) = c.get_blockchain_top();
 
     bool orphan;
     cryptonote::block top_block;
@@ -2711,14 +2711,16 @@ bool beldex_master_nodes_gen_nodes::generate(std::vector<test_event_entry> &even
   gen.add_n_blocks(10);
   gen.add_mined_money_unlock_blocks();
 
-  const auto tx0 = gen.create_and_add_tx(miner, alice.get_keys().m_account_address, MK_COINS(101));
+  const uint64_t staking_requirement = master_nodes::get_staking_requirement(gen.height());
+  const uint64_t alice_funds         = staking_requirement + MK_COINS(1);
+  const auto tx0 = gen.create_and_add_tx(miner, alice.get_keys().m_account_address, alice_funds);
   gen.create_and_add_next_block({tx0});
   gen.add_transfer_unlock_blocks(gen.hardfork());
 
   const auto reg_tx = gen.create_and_add_registration_tx(alice);
   gen.create_and_add_next_block({reg_tx});
 
-  beldex_register_callback(events, "check_registered", [&events, alice](cryptonote::core &c, size_t ev_index)
+  beldex_register_callback(events, "check_registered", [&events, alice, staking_requirement, alice_funds](cryptonote::core &c, size_t ev_index)
   {
     DEFINE_TESTS_ERROR_CONTEXT("gen_master_nodes::check_registered");
     std::vector<cryptonote::block> blocks;
@@ -2729,12 +2731,10 @@ bool beldex_master_nodes_gen_nodes::generate(std::vector<test_event_entry> &even
     r = find_block_chain(events, chain, mtx, cryptonote::get_block_hash(blocks.back()));
     CHECK_TEST_CONDITION(r);
 
-    // Expect the change to have unlock time of 0, and we get that back immediately ~0.8 beldex
-    // 101 (balance) - 100 (stake) - 0.2 (test fee) = 0.8 beldex
-    const uint64_t unlocked_balance    = get_unlocked_balance(alice, blocks, mtx);
-    const uint64_t staking_requirement = MK_COINS(100);
-
-    CHECK_EQ(MK_COINS(101) - TESTS_DEFAULT_FEE - staking_requirement, unlocked_balance);
+    // Expect the change to have unlock time of 0, and we get that back immediately:
+    // funds - stake - test fee
+    const uint64_t unlocked_balance = get_unlocked_balance(alice, blocks, mtx);
+    CHECK_EQ(alice_funds - TESTS_DEFAULT_FEE - staking_requirement, unlocked_balance);
 
     /// check that alice is registered
     const auto info_v = c.get_master_node_list_state({});
@@ -2745,14 +2745,11 @@ bool beldex_master_nodes_gen_nodes::generate(std::vector<test_event_entry> &even
   for (auto i = 0u; i < master_nodes::staking_num_lock_blocks(cryptonote::network_type::FAKECHAIN,cryptonote::hf::hf17_POS); ++i)
     gen.create_and_add_next_block();
 
-  beldex_register_callback(events, "check_expired", [&events, alice](cryptonote::core &c, size_t ev_index)
+  beldex_register_callback(events, "check_expired", [&events, alice, alice_funds](cryptonote::core &c, size_t ev_index)
   {
     DEFINE_TESTS_ERROR_CONTEXT("check_expired");
-    const auto stake_lock_time = master_nodes::staking_num_lock_blocks(cryptonote::network_type::FAKECHAIN,cryptonote::hf::hf17_POS);
-
     std::vector<cryptonote::block> blocks;
-    size_t count = 15 + (2 * cryptonote::MINED_MONEY_UNLOCK_WINDOW) + stake_lock_time;
-    bool r = c.get_blocks((uint64_t)0, count, blocks);
+    bool r = c.get_blocks((uint64_t)0, (uint64_t)-1, blocks);
     CHECK_TEST_CONDITION(r);
     std::vector<cryptonote::block> chain;
     map_hash2tx_t mtx;
@@ -2764,7 +2761,7 @@ bool beldex_master_nodes_gen_nodes::generate(std::vector<test_event_entry> &even
     CHECK_EQ(info_v.empty(), true);
 
     /// check that alice received some master node rewards (TODO: check the balance precisely)
-    CHECK_TEST_CONDITION(get_balance(alice, blocks, mtx) > MK_COINS(101) - TESTS_DEFAULT_FEE);
+    CHECK_TEST_CONDITION(get_balance(alice, blocks, mtx) > alice_funds - TESTS_DEFAULT_FEE);
     return true;
   });
   return true;
@@ -2783,6 +2780,7 @@ bool beldex_master_nodes_test_rollback::generate(std::vector<test_event_entry>& 
   auto hard_forks = beldex_generate_hard_fork_table();
   beldex_chain_generator gen(events, hard_forks);
   gen.add_blocks_until_version(hard_forks.back().version);
+  gen.add_mined_money_unlock_blocks();
   add_master_nodes(gen, 11);
 
   gen.add_n_blocks(5);   /// create a few blocks with active master nodes
@@ -2855,7 +2853,7 @@ bool beldex_master_nodes_test_rollback::generate(std::vector<test_event_entry>& 
 bool beldex_master_nodes_test_swarms_basic::generate(std::vector<test_event_entry>& events)
 {
   const std::vector<cryptonote::hard_fork> hard_forks = {
-      {cryptonote::hf::hf7,0,0,0}, {cryptonote::hf::hf8,0,1,0}, {cryptonote::hf::hf9_master_nodes,0,2,0}, {cryptonote::hf::hf10_bulletproofs,0,150,0}};
+      {cryptonote::hf::hf8,0,1,0}, {cryptonote::hf::hf9_master_nodes,0,2,0}, {cryptonote::hf::hf10_bulletproofs,0,250,0}};
 
   beldex_chain_generator gen(events, hard_forks);
   gen.add_blocks_until_version(hard_forks.rbegin()[1].version);
@@ -3008,7 +3006,7 @@ bool beldex_master_nodes_insufficient_contribution::generate(std::vector<test_ev
     CHECK_TEST_CONDITION(sn_list.size() == 1);
 
     master_nodes::master_node_pubkey_info const &pubkey_info = sn_list[0];
-    CHECK_EQ(pubkey_info.info->total_contributed, MK_COINS(50));
+    CHECK_EQ(pubkey_info.info->total_contributed, pubkey_info.info->staking_requirement / 2);
     return true;
   });
 
@@ -3203,9 +3201,108 @@ bool beldex_POS_generate_blocks::generate(std::vector<test_event_entry> &events)
     DEFINE_TESTS_ERROR_CONTEXT("check_POS_blocks");
     uint64_t top_height;
     crypto::hash top_hash;
-    c.get_blockchain_top(top_height, top_hash);
+    std::tie(top_height, top_hash) = c.get_blockchain_top();
     cryptonote::block top_block = c.get_blockchain_storage().get_db().get_block(top_hash);
     CHECK_TEST_CONDITION(cryptonote::block_has_POS_components(top_block));
+    return true;
+  });
+  return true;
+}
+
+// Nodes registered with normal stakes before the stake key image rule (HF22,
+// feature::STAKE_KEY_IMAGE_SUBGROUP) must survive its first block, POS block production must
+// continue across the fork, and registrations must still work after it.
+bool beldex_POS_stake_key_image_fork_keeps_nodes::generate(std::vector<test_event_entry> &events)
+{
+  constexpr uint64_t FORK_HEIGHT = 200; // first block of the rule
+  std::vector<cryptonote::hard_fork> hard_forks = {
+      {cryptonote::hf::hf15_flash,            0, 1},
+      {cryptonote::hf::hf21_bulletproof_plus, 0, 61},
+      {cryptonote::feature::STAKE_KEY_IMAGE_SUBGROUP, 0, FORK_HEIGHT},
+  };
+  // The generator's master node list reads the rule height from the global fakechain table, which
+  // the node under test only sets from the events once it starts.
+  cryptonote::fakechain_hardforks = hard_forks;
+  assert(master_nodes::stake_key_image_rule_start_height(cryptonote::network_type::FAKECHAIN) == FORK_HEIGHT);
+  beldex_chain_generator gen(events, hard_forks);
+
+  gen.add_blocks_until_version(cryptonote::hf::hf21_bulletproof_plus);
+  gen.add_mined_money_unlock_blocks();
+
+  add_master_nodes(gen, master_nodes::POS_min_master_nodes(cryptonote::network_type::FAKECHAIN));
+  gen.add_n_blocks(10);
+
+  auto nodes_before_fork = std::make_shared<std::vector<crypto::public_key>>();
+  beldex_register_callback(events, "check_before_fork", [nodes_before_fork](cryptonote::core &c, size_t ev_index)
+  {
+    DEFINE_TESTS_ERROR_CONTEXT("check_before_fork");
+    uint64_t top_height;
+    crypto::hash top_hash;
+    std::tie(top_height, top_hash) = c.get_blockchain_top();
+    cryptonote::block top_block = c.get_blockchain_storage().get_db().get_block(top_hash);
+    CHECK_TEST_CONDITION(top_height < FORK_HEIGHT);
+    CHECK_TEST_CONDITION(top_block.major_version == cryptonote::hf::hf21_bulletproof_plus);
+    CHECK_TEST_CONDITION(cryptonote::block_has_POS_components(top_block));
+
+    const auto list = c.get_master_node_list_state();
+    CHECK_EQ(list.size(), master_nodes::POS_min_master_nodes(cryptonote::network_type::FAKECHAIN));
+    for (const auto &entry : list)
+    {
+      CHECK_TEST_CONDITION(entry.info->is_active());
+      nodes_before_fork->push_back(entry.pubkey);
+    }
+    std::sort(nodes_before_fork->begin(), nodes_before_fork->end());
+    return true;
+  });
+
+  gen.add_event_msg("Cross the HF22 fork (stake key image rule) with POS blocks");
+  gen.add_blocks_until_version(cryptonote::feature::STAKE_KEY_IMAGE_SUBGROUP);
+  gen.add_n_blocks(20);
+
+  beldex_register_callback(events, "check_after_fork", [nodes_before_fork](cryptonote::core &c, size_t ev_index)
+  {
+    DEFINE_TESTS_ERROR_CONTEXT("check_after_fork");
+    uint64_t top_height;
+    crypto::hash top_hash;
+    std::tie(top_height, top_hash) = c.get_blockchain_top();
+    cryptonote::block top_block = c.get_blockchain_storage().get_db().get_block(top_hash);
+    CHECK_TEST_CONDITION(top_height > FORK_HEIGHT);
+    CHECK_TEST_CONDITION(top_block.major_version == cryptonote::feature::STAKE_KEY_IMAGE_SUBGROUP);
+    CHECK_TEST_CONDITION(master_nodes::stake_key_image_rule_active(cryptonote::network_type::FAKECHAIN, top_height));
+    CHECK_TEST_CONDITION(cryptonote::block_has_POS_components(top_block));
+
+    // The fork block itself was accepted and is a POS block.
+    cryptonote::block fork_block = c.get_blockchain_storage().get_db().get_block_from_height(FORK_HEIGHT);
+    CHECK_TEST_CONDITION(fork_block.major_version == cryptonote::feature::STAKE_KEY_IMAGE_SUBGROUP);
+    CHECK_TEST_CONDITION(cryptonote::block_has_POS_components(fork_block));
+
+    std::vector<crypto::public_key> nodes_after_fork;
+    for (const auto &entry : c.get_master_node_list_state())
+    {
+      CHECK_TEST_CONDITION(entry.info->is_active());
+      nodes_after_fork.push_back(entry.pubkey);
+    }
+    std::sort(nodes_after_fork.begin(), nodes_after_fork.end());
+    CHECK_TEST_CONDITION(nodes_after_fork == *nodes_before_fork);
+    return true;
+  });
+
+  gen.add_event_msg("Register a new node after the fork");
+  {
+    cryptonote::transaction registration = gen.create_and_add_registration_tx(gen.first_miner());
+    gen.create_and_add_next_block({registration});
+    gen.add_n_blocks(10);
+  }
+
+  beldex_register_callback(events, "check_registration_after_fork", [](cryptonote::core &c, size_t ev_index)
+  {
+    DEFINE_TESTS_ERROR_CONTEXT("check_registration_after_fork");
+    uint64_t top_height;
+    crypto::hash top_hash;
+    std::tie(top_height, top_hash) = c.get_blockchain_top();
+    cryptonote::block top_block = c.get_blockchain_storage().get_db().get_block(top_hash);
+    CHECK_TEST_CONDITION(cryptonote::block_has_POS_components(top_block));
+    CHECK_EQ(c.get_master_node_list_state().size(), master_nodes::POS_min_master_nodes(cryptonote::network_type::FAKECHAIN) + 1);
     return true;
   });
   return true;
@@ -3295,7 +3392,7 @@ bool beldex_POS_chain_split::generate(std::vector<test_event_entry> &events)
     DEFINE_TESTS_ERROR_CONTEXT("check_reorganized_to_POS_chain_with_checkpoints");
     uint64_t top_height;
     crypto::hash top_hash;
-    c.get_blockchain_top(top_height, top_hash);
+    std::tie(top_height, top_hash) = c.get_blockchain_top();
     CHECK_EQ(fork_top_hash, top_hash);
     return true;
   });
@@ -3327,7 +3424,7 @@ bool beldex_POS_chain_split_with_no_checkpoints::generate(std::vector<test_event
     DEFINE_TESTS_ERROR_CONTEXT("check_reorganized_to_POS_chain_with_no_checkpoints");
     uint64_t top_height;
     crypto::hash top_hash;
-    c.get_blockchain_top(top_height, top_hash);
+    std::tie(top_height, top_hash) = c.get_blockchain_top();
     CHECK_EQ(fork_top_hash, top_hash);
     return true;
   });

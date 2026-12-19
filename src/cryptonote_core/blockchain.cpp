@@ -4791,7 +4791,8 @@ bool Blockchain::add_new_block(const block& bl, block_verification_context& bvc,
 
     const hf hf_version = get_network_version();
     bool const POS_block      = cryptonote::block_has_POS_components(bl);
-    if (hf_version >= hf::hf12_security_signature and !POS_block){
+    // Fakechain (core tests, regtest) cannot produce the security signature: its key is not public.
+    if (m_nettype != network_type::FAKECHAIN && hf_version >= hf::hf12_security_signature and !POS_block){
         crypto::signature security_signature;
         const bool has_security_signature = cryptonote::get_security_signature_from_tx_extra(bl.miner_tx.extra,
                                                                                              security_signature);

@@ -40,6 +40,7 @@ extern "C" {
 #include <sodium.h>
 }
 
+#include "ringct/rctOps.h"
 #include "ringct/rctSigs.h"
 #include "epee/net/local_ip.h"
 #include "cryptonote_tx_utils.h"
@@ -442,6 +443,36 @@ namespace master_nodes
       return result;
   }
 
+  bool is_valid_stake_key_image(crypto::key_image const &key_image)
+  {
+    const rct::key ki = rct::ki2rct(key_image);
+    return !(ki == rct::identity()) && rct::isInMainSubgroup(ki);
+  }
+
+  bool tx_has_invalid_stake_key_image(cryptonote::transaction const &tx)
+  {
+    cryptonote::tx_extra_tx_key_image_proofs proofs;
+    if (!cryptonote::get_field_from_tx_extra(tx.extra, proofs))
+      return false;
+    for (const auto &proof : proofs.proofs)
+      if (!is_valid_stake_key_image(proof.key_image))
+        return true;
+    return false;
+  }
+
+  bool stake_key_image_rule_active(cryptonote::network_type nettype, uint64_t height)
+  {
+    return cryptonote::get_network_version_revision(nettype, height) >= STAKE_KEY_IMAGE_RULE_REVISION;
+  }
+
+  std::optional<uint64_t> stake_key_image_rule_start_height(cryptonote::network_type nettype)
+  {
+    for (auto [it, end] = cryptonote::get_hard_forks(nettype); it != end; it++)
+      if (std::make_pair(it->version, it->mnode_revision) >= STAKE_KEY_IMAGE_RULE_REVISION)
+        return it->height;
+    return std::nullopt;
+  }
+
   bool tx_get_staking_components_and_amounts(cryptonote::network_type nettype,
                                              hf hf_version,
                                              cryptonote::transaction const &tx,
@@ -491,6 +522,7 @@ namespace master_nodes
       // as you need the recipients private keys to generate the key image that
       // would be generated, when they want to spend it in the future.
 
+      const bool check_stake_key_image = stake_key_image_rule_active(nettype, block_height);
       cryptonote::tx_extra_tx_key_image_proofs key_image_proofs;
       if (!get_field_from_tx_extra(tx.extra, key_image_proofs))
       {
@@ -546,8 +578,18 @@ namespace master_nodes
         // The signer can try falsify the key image, but the equation used to
         // construct the key image is re-derived by the verifier, false key
         // images will not match the re-derived key image.
+        //
+        // From STAKE_KEY_IMAGE_RULE_REVISION a proof only counts when its key image passes
+        // is_valid_stake_key_image. Earlier blocks keep the old behaviour so that the existing chain
+        // verifies unchanged.
         for (auto proof = key_image_proofs.proofs.begin(); proof != key_image_proofs.proofs.end(); proof++)
         {
+          if (check_stake_key_image && !is_valid_stake_key_image(proof->key_image))
+          {
+            LOG_PRINT_L1("TX: stake key image " << proof->key_image << " is not a valid key image, ignored on height: "
+                         << block_height << " for tx: " << cryptonote::get_transaction_hash(tx));
+            continue;
+          }
           if (!crypto::check_key_image_signature(proof->key_image, ephemeral_pub_key, proof->signature))
             continue;
 
@@ -2070,6 +2112,38 @@ namespace master_nodes
         need_swarm_update += i->second->is_active();
         master_nodes_infos.erase(i);
       }
+    }
+
+    //
+    // In the first block of the stake key image rule, remove every master node that holds a locked
+    // key image failing is_valid_stake_key_image. The node is removed as on expiry (no blacklist; any
+    // other contributor's stake is released). This runs once, at one height, as part of the state
+    // transition, so it gives the same result on a resync, a rescan and a reorg.
+    //
+    if (auto rule_start = stake_key_image_rule_start_height(nettype); rule_start && block_height == *rule_start)
+    {
+      size_t removed = 0;
+      for (auto it = master_nodes_infos.begin(); it != master_nodes_infos.end();)
+      {
+        bool invalid_lock = false;
+        for (const auto &contributor : it->second->contributors)
+          for (const auto &contribution : contributor.locked_contributions)
+            if (!is_valid_stake_key_image(contribution.key_image))
+              invalid_lock = true;
+
+        if (!invalid_lock)
+        {
+          ++it;
+          continue;
+        }
+
+        if (my_keys && my_keys->pub == it->first) MGINFO_RED("Master node removed (yours): " << it->first << " holds an invalid stake key image, at block height: " << block_height);
+        else                                      LOG_PRINT_L1("Master node removed: " << it->first << " holds an invalid stake key image, at block height: " << block_height);
+        need_swarm_update += it->second->is_active();
+        it = master_nodes_infos.erase(it);
+        ++removed;
+      }
+      MGINFO("Stake key image rule active from height " << block_height << ": removed " << removed << " master node(s) with an invalid stake key image");
     }
 
     //

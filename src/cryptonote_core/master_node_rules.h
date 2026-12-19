@@ -235,7 +235,16 @@ namespace master_nodes {
     std::array<uint16_t, 3> storage_server;
   };
 
+  // From HF22 (feature::STAKE_KEY_IMAGE_SUBGROUP; see hardfork.cpp) a stake only counts when its
+  // locked key image is in the prime-order subgroup (and is not the identity), and in the first HF22
+  // block every master node that holds a locked key image failing that rule is removed (as on expiry:
+  // no blacklist). Blocks before HF22 are processed exactly as before, so existing blocks still
+  // verify on a resync. HF22 also requires beldexd 7.0.5 in uptime proofs (MIN_UPTIME_PROOF_VERSIONS
+  // below), so master nodes left on an older version are decommissioned by the obligations quorums.
+  inline constexpr std::pair<cryptonote::hf, uint8_t> STAKE_KEY_IMAGE_RULE_REVISION{cryptonote::hf::hf22, 0};
+
   inline constexpr proof_version MIN_UPTIME_PROOF_VERSIONS[] = {
+    proof_version{{cryptonote::hf::hf22,                    0}, {7,0,5}, {0,9,8}, {2,4,0}},
     proof_version{{cryptonote::hf::hf20_bulletproof_plus,   0}, {7,0,0}, {0,9,8}, {2,4,0}},
     proof_version{{cryptonote::hf::hf19_enhance_bns,        0}, {6,0,0}, {0,9,7}, {2,3,0}},
     proof_version{{cryptonote::hf::hf18_bns,                0}, {5,0,0}, {0,9,7}, {2,3,0}},

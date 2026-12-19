@@ -87,6 +87,7 @@ struct beldex_POS_generate_all_rounds                                           
 struct beldex_POS_out_of_order_voters                                                : public test_chain_unit_base { bool generate(std::vector<test_event_entry>& events); };
 struct beldex_POS_reject_miner_block                                                 : public test_chain_unit_base { bool generate(std::vector<test_event_entry>& events); };
 struct beldex_POS_generate_blocks                                                    : public test_chain_unit_base { bool generate(std::vector<test_event_entry>& events); };
+struct beldex_POS_stake_key_image_fork_keeps_nodes                                    : public test_chain_unit_base { bool generate(std::vector<test_event_entry>& events); };
 struct beldex_POS_fallback_to_pow_and_back                                           : public test_chain_unit_base { bool generate(std::vector<test_event_entry>& events); };
 struct beldex_POS_chain_split                                                        : public test_chain_unit_base { bool generate(std::vector<test_event_entry>& events); };
 struct beldex_POS_chain_split_with_no_checkpoints                                    : public test_chain_unit_base { bool generate(std::vector<test_event_entry>& events); };

@@ -76,8 +76,9 @@ std::vector<cryptonote::hard_fork>
 beldex_generate_hard_fork_table(cryptonote::hf hf_version, uint64_t pos_delay)
 {
   assert(hf_version < cryptonote::hf::_next);
-  // We always need block 0 == v7 for the genesis block:
-  std::vector<cryptonote::hard_fork> result{{cryptonote::hf::hf7, 0,0}};
+  // No fork entry at height 0, as on mainnet: the core first adds its own (v1) genesis block and the
+  // replay then swaps in the generator's (v7) genesis, and both must pass the block version check.
+  std::vector<cryptonote::hard_fork> result;
   uint64_t version_height = 1;
   // HF15 reduces and HF16+ eliminates miner block rewards, so we need to ensure we have enough
   // HF14 blocks to generate enough BELDEX for tests:
@@ -316,6 +317,16 @@ void beldex_chain_generator::add_master_node_checkpoint(uint64_t block_height, s
 void beldex_chain_generator::add_mined_money_unlock_blocks()
 {
   add_n_blocks(cryptonote::MINED_MONEY_UNLOCK_WINDOW);
+
+  // The first miner's funds sit in a single premine output, so only one transaction per block could
+  // spend them. Split them once into stake-sized outputs so tests can build several registrations
+  // (or other txs) for the same block.
+  // (Not before hf10: the older ringct transaction types fail to build a multi-input split here.)
+  if (!premine_split_ && hardfork() >= cryptonote::hf::hf10_bulletproofs)
+  {
+    premine_split_ = true;
+    add_split_outputs(first_miner_, PREMINE_SPLIT_OUTPUTS, master_nodes::get_staking_requirement(height()) + MK_COINS(1));
+  }
 }
 
 void beldex_chain_generator::add_transfer_unlock_blocks(cryptonote::hf hf_version)
@@ -389,6 +400,48 @@ cryptonote::transaction beldex_chain_generator::create_and_add_tx(const cryptono
   beldex_tx_builder(events_, t, db_.blocks.back().block, src, dest, amount, hf_version_).with_fee(fee).build();
   add_tx(t, true /*can_be_added_to_blockchain*/, ""/*fail_msg*/, kept_by_block);
   return t;
+}
+
+void beldex_chain_generator::add_split_outputs(const cryptonote::account_base &src, size_t count, uint64_t amount)
+{
+  // A tx carries at most TX_BULLETPROOF_PLUS_MAX_OUTPUTS outputs including change, so more than
+  // MAX_PER_TX outputs take two levels: first one output per group, then a split of each group's
+  // output, all in one block. (Splitting in sequential rounds instead would let a later round spend
+  // the outputs of an earlier one, since sources are taken in output order.)
+  constexpr size_t MAX_PER_TX = cryptonote::TX_BULLETPROOF_PLUS_MAX_OUTPUTS - 1;
+  constexpr uint64_t SPLIT_FEE = MK_COINS(1); // many outputs: more than TESTS_DEFAULT_FEE
+  auto split_tx = [&](size_t n, uint64_t each) {
+    cryptonote::transaction t;
+    beldex_tx_builder(events_, t, db_.blocks.back().block, src, src.get_keys().m_account_address, each, hf_version_)
+        .with_split(n)
+        .with_fee(SPLIT_FEE)
+        .build();
+    add_tx(t, true /*can_be_added_to_blockchain*/);
+    return t;
+  };
+
+  if (count <= MAX_PER_TX)
+  {
+    create_and_add_next_block({split_tx(count, amount)});
+    add_transfer_unlock_blocks(hardfork());
+    return;
+  }
+
+  const size_t groups = (count + MAX_PER_TX - 1) / MAX_PER_TX;
+  assert(groups <= MAX_PER_TX);
+  const uint64_t group_amount = MAX_PER_TX * amount + SPLIT_FEE;
+  create_and_add_next_block({split_tx(groups, group_amount)});
+  add_transfer_unlock_blocks(hardfork());
+
+  std::vector<cryptonote::transaction> txs;
+  for (size_t remaining = count; remaining > 0;)
+  {
+    size_t n = std::min(remaining, MAX_PER_TX);
+    txs.push_back(split_tx(n, amount));
+    remaining -= n;
+  }
+  create_and_add_next_block(txs);
+  add_transfer_unlock_blocks(hardfork());
 }
 
 cryptonote::transaction beldex_chain_generator::create_and_add_big_tx(

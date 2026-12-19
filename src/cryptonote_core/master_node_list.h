@@ -30,6 +30,7 @@
 
 #include <chrono>
 #include <mutex>
+#include <optional>
 #include <shared_mutex>
 #include <string_view>
 #include "cryptonote_basic/hardfork.h"
@@ -764,6 +765,22 @@ namespace master_nodes
   bool tx_get_staking_components            (cryptonote::transaction_prefix const &tx_prefix, staking_components *contribution, crypto::hash const &txid);
   bool tx_get_staking_components            (cryptonote::transaction const &tx, staking_components *contribution);
   bool tx_get_staking_components_and_amounts(cryptonote::network_type nettype, cryptonote::hf hf_version, cryptonote::transaction const &tx, uint64_t block_height, staking_components *contribution);
+
+  // True if the key image is valid for a stake lock: a prime-order point (decodes, is not the identity
+  // and is in the main subgroup), like the key images spends must use.
+  bool is_valid_stake_key_image(crypto::key_image const &key_image);
+
+  // True if the transaction carries a stake key image proof whose key image fails
+  // is_valid_stake_key_image. Used by the tx pool to refuse such stakes before the rule is active.
+  bool tx_has_invalid_stake_key_image(cryptonote::transaction const &tx);
+
+  // True when the stake key image rule applies to stakes in the block at `height`
+  // (network version and master node revision >= STAKE_KEY_IMAGE_RULE_REVISION).
+  bool stake_key_image_rule_active(cryptonote::network_type nettype, uint64_t height);
+
+  // The first height at which the stake key image rule applies, if the network has it. Master nodes
+  // holding a key image that fails the rule are removed in that block, once.
+  std::optional<uint64_t> stake_key_image_rule_start_height(cryptonote::network_type nettype);
 
   struct contributor_args_t
   {
