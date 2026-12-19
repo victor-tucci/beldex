@@ -240,6 +240,7 @@ namespace feature {
   constexpr auto PROOF_BTENC                  = hf::hf18_bns;
   constexpr auto BULLETPROOF_PLUS             = hf::hf20_bulletproof_plus;
   constexpr auto STAKE_KEY_IMAGE_SUBGROUP     = hf::hf22; // Stake key images must be prime-order points; master nodes holding any other value are removed
+  constexpr auto REJECT_UNPARSEABLE_TX_EXTRA  = hf::hf22; // Every field of a transaction's extra must parse
 }
 
 enum network_type : uint8_t

@@ -3364,6 +3364,13 @@ bool Blockchain::check_tx_inputs(transaction& tx, tx_verification_context &tvc, 
     }
   }
 
+  if (hf_version >= feature::REJECT_UNPARSEABLE_TX_EXTRA && !tx_extra_parses(tx.extra))
+  {
+    MERROR_VER("TX " << get_transaction_hash(tx) << " has an extra field that cannot be parsed, which is not allowed as of hardfork " << static_cast<int>(feature::REJECT_UNPARSEABLE_TX_EXTRA));
+    tvc.m_invalid_tx_extra = true;
+    return false;
+  }
+
   if (tx.is_transfer())
   {
     if (tx.type != txtype::beldex_name_system && tx.type != txtype::coin_burn && hf_version >= feature::MIN_2_OUTPUTS && tx.vout.size() < 2)
