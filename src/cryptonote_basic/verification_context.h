@@ -84,6 +84,7 @@ namespace cryptonote
     bool m_key_image_locked_by_mnode;
     bool m_key_image_blacklisted;
     bool m_invalid_stake_key_image; // stake refused by tx pool policy; not a reason to drop the peer
+    bool m_invalid_tx_extra;        // extra field does not parse; refused by tx pool policy, not a reason to drop the peer
     std::string m_verbose_error;
     vote_verification_context m_vote_ctx;
 
@@ -105,6 +106,7 @@ namespace cryptonote
       KV_SERIALIZE(m_key_image_locked_by_mnode);
       KV_SERIALIZE(m_key_image_blacklisted);
       KV_SERIALIZE(m_invalid_stake_key_image);
+      KV_SERIALIZE(m_invalid_tx_extra);
       KV_SERIALIZE(m_verbose_error);
       KV_SERIALIZE(m_vote_ctx)
 

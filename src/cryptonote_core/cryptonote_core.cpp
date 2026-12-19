@@ -1403,11 +1403,11 @@ namespace cryptonote
       {
         MDEBUG("tx added: " << info.tx_hash);
       }
-      else if (info.tvc.m_invalid_stake_key_image)
+      else if (info.tvc.m_invalid_stake_key_image || info.tvc.m_invalid_tx_extra)
       {
         // Refused by pool policy only: not a bad tx, so do not report a failure (which would drop
         // the peer that relayed it).
-        MDEBUG("tx not added (invalid stake key image): " << info.tx_hash);
+        MDEBUG("tx not added (refused by pool policy): " << info.tx_hash);
       }
       else
       {

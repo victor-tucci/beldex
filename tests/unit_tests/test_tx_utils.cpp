@@ -35,6 +35,8 @@
 #include "common/util.h"
 #include "cryptonote_basic/cryptonote_basic.h"
 #include "cryptonote_basic/tx_extra.h"
+#include "cryptonote_basic/cryptonote_format_utils.h"
+#include "cryptonote_basic/verification_context.h"
 #include "cryptonote_core/cryptonote_tx_utils.h"
 
 namespace
@@ -133,6 +135,37 @@ TEST(parse_tx_extra, handles_pub_key_and_padding)
   ASSERT_EQ(2, tx_extra_fields.size());
   ASSERT_TRUE(std::holds_alternative<cryptonote::tx_extra_pub_key>(tx_extra_fields[0]));
   ASSERT_TRUE(std::holds_alternative<cryptonote::tx_extra_padding>(tx_extra_fields[1]));
+}
+
+TEST(tx_extra_parses, known_and_unknown_fields)
+{
+  // Empty and readable extras parse.
+  EXPECT_TRUE(cryptonote::tx_extra_parses({}));
+  std::vector<uint8_t> extra;
+  cryptonote::add_tx_extra<cryptonote::tx_extra_pub_key>(extra, crypto::public_key{});
+  EXPECT_TRUE(cryptonote::tx_extra_parses(extra));
+  cryptonote::add_burned_amount_to_tx_extra(extra, 2);
+  EXPECT_TRUE(cryptonote::tx_extra_parses(extra));
+
+  // A field with a tag this release does not know makes the whole extra unreadable, wherever it is.
+  for (uint8_t tag : {uint8_t{0x7B}, uint8_t{0x89}, uint8_t{0xF0}})
+  {
+    std::vector<uint8_t> unknown_last = extra;
+    unknown_last.insert(unknown_last.end(), {tag, 0x00});
+    EXPECT_FALSE(cryptonote::tx_extra_parses(unknown_last)) << int{tag};
+
+    std::vector<uint8_t> unknown_first{tag, 0x00};
+    unknown_first.insert(unknown_first.end(), extra.begin(), extra.end());
+    EXPECT_FALSE(cryptonote::tx_extra_parses(unknown_first)) << int{tag};
+  }
+}
+
+TEST(tx_extra_parses, refusal_reason_is_reported)
+{
+  cryptonote::tx_verification_context tvc{};
+  tvc.m_invalid_tx_extra = true;
+  EXPECT_EQ(cryptonote::tx_verification_failure_codes(tvc).count("invalid_tx_extra"), 1u);
+  EXPECT_FALSE(tvc.m_verifivation_failed); // a pool refusal, not a bad tx
 }
 
 TEST(parse_and_validate_tx_extra, is_valid_tx_extra_parsed)

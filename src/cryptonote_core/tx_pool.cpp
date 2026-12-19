@@ -261,6 +261,17 @@ namespace cryptonote
       return false;
     }
 
+    // Do not take a tx whose extra field does not parse into the pool or relay it: every field in
+    // such an extra reads as absent here, and a later release may read it differently. Pool policy,
+    // not consensus: blocks containing such a tx stay valid, and the peer that sent it is not dropped.
+    if (!opts.kept_by_block && !tx_extra_parses(tx.extra))
+    {
+      LOG_PRINT_L1("TX " << id << " has an extra field that does not parse, not adding it to the pool");
+      tvc.m_invalid_tx_extra = true;
+      tvc.m_should_be_relayed = false;
+      return false;
+    }
+
     // Do not take a stake whose key image proof carries an invalid key image into the pool or relay
     // it. This is pool policy, not consensus: blocks containing such a stake stay valid, and the peer
     // that sent it is not dropped.
@@ -1916,7 +1927,12 @@ end:
         LOG_PRINT_L2("  key images already seen");
         continue;
       }
-      // Can be in the pool from before this check existed, or returned by a popped block.
+      // Can be in the pool from before these checks existed, or returned by a popped block.
+      if (!tx_extra_parses(tx.extra))
+      {
+        LOG_PRINT_L2("  extra field does not parse, not including it");
+        continue;
+      }
       if (master_nodes::tx_has_invalid_stake_key_image(tx))
       {
         LOG_PRINT_L2("  invalid stake key image, not including it");

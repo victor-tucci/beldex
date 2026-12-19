@@ -580,6 +580,12 @@ namespace cryptonote
     return true;
   }
   //---------------------------------------------------------------
+  bool tx_extra_parses(const std::vector<uint8_t>& tx_extra)
+  {
+    std::vector<tx_extra_field> fields;
+    return parse_tx_extra(tx_extra, fields);
+  }
+  //---------------------------------------------------------------
   [[nodiscard]] bool sort_tx_extra(const std::vector<uint8_t>& tx_extra, std::vector<uint8_t> &sorted_tx_extra)
   {
     std::vector<tx_extra_field> tx_extra_fields;
@@ -1180,6 +1186,7 @@ namespace cryptonote
     if (tvc.m_key_image_locked_by_mnode) os << "Key image is locked by master node, ";
     if (tvc.m_key_image_blacklisted)     os << "Key image is blacklisted on the master node network, ";
     if (tvc.m_invalid_stake_key_image)   os << "Stake key image is not a valid key image, ";
+    if (tvc.m_invalid_tx_extra)          os << "TX extra field could not be parsed, ";
 
     if (tx)
       os << "TX Version: " << tx->version << ", Type: " << tx->type;
@@ -1209,6 +1216,7 @@ namespace cryptonote
     if (tvc.m_key_image_locked_by_mnode) reasons.insert("mnode_locked");
     if (tvc.m_key_image_blacklisted) reasons.insert("blacklisted");
     if (tvc.m_invalid_stake_key_image) reasons.insert("invalid_stake_key_image");
+    if (tvc.m_invalid_tx_extra) reasons.insert("invalid_tx_extra");
     if (!tvc.m_should_be_relayed) reasons.insert("not_relayed");
 
     return reasons;

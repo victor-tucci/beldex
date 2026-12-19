@@ -116,6 +116,8 @@ namespace cryptonote
   }
 
   bool parse_tx_extra(const std::vector<uint8_t>& tx_extra, std::vector<tx_extra_field>& tx_extra_fields);
+  // True if the extra field is empty or every field in it is one this release can read.
+  bool tx_extra_parses(const std::vector<uint8_t>& tx_extra);
   bool sort_tx_extra(const std::vector<uint8_t>& tx_extra, std::vector<uint8_t>& sorted_tx_extra);
 
   template <typename T>
